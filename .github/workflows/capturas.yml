@@ -1,0 +1,152 @@
+# Compila la app para el simulador de iOS y saca capturas de cada pantalla con datos
+# de ejemplo (argumento -capturas, solo en depuración). Sirve para ver la interfaz sin
+# Mac y sin instalar nada: las capturas quedan como artefacto "capturas".
+# Los minutos de macOS son escasos en un repositorio privado (cuentan ×10), así que
+# solo se lanza a mano y se pueden pedir solo las pantallas que han cambiado:
+#   gh workflow run capturas.yml --ref hito-3 -f pantallas="inicio ticket"
+name: Capturas de pantalla
+
+on:
+  workflow_dispatch:
+    inputs:
+      pantallas:
+        description: 'Pantallas separadas por espacios ("todas" para la tanda completa)'
+        default: todas
+      mac:
+        description: 'Mac: macos-26 (Apple Silicon) o macos-26-intel si no hay capacidad'
+        default: macos-26
+
+concurrency:
+  group: capturas-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  capturas:
+    runs-on: ${{ inputs.mac || 'macos-26' }}
+    timeout-minutes: 40
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      BUNDLE_ID: io.github.juanmis.economy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Usar Xcode 26.6
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: '26.6'
+
+      - name: Generar el proyecto de Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      # Se arranca antes de compilar para que el arranque (hasta 5 min en Intel) y la
+      # compilación avancen a la vez.
+      - name: Arrancar un simulador de iPhone
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          dispositivos = json.load(sys.stdin)["devices"]
+          iphones = [d for runtime, lista in dispositivos.items() if "iOS" in runtime for d in lista if d["name"].startswith("iPhone")]
+          preferidos = [d for d in iphones if "Pro Max" in d["name"]] or iphones
+          print(preferidos[-1]["udid"])
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID"
+
+      - name: Compilar para el simulador
+        run: |
+          xcodebuild build \
+            -quiet \
+            -project EconoMy.xcodeproj \
+            -scheme EconoMy \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            ARCHS="$(uname -m)" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Esperar al simulador e instalar la app
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/EconoMy.app
+
+      - name: Sacar capturas
+        env:
+          PANTALLAS: ${{ inputs.pantallas }}
+        run: |
+          UDID="${{ steps.sim.outputs.udid }}"
+          mkdir -p capturas
+          # En los Mac con Intel el simulador tarda más en pintar la pantalla.
+          ESPERA=7; [ "$(uname -m)" = x86_64 ] && ESPERA=12
+          # capturar <pantalla> <archivo> [argumentos extra, p. ej. -colorAcento morado]
+          capturar() {
+            local pantalla="$1" archivo="$2"
+            shift 2
+            xcrun simctl launch "$UDID" "$BUNDLE_ID" -capturas "$pantalla" -AppleLanguages "(es)" -AppleLocale es_ES "$@" > /dev/null
+            sleep "$ESPERA"
+            # Si la pantalla aún está en blanco (solo la barra de estado, menos de ~100 KB),
+            # espera un poco más y repite, hasta tres veces.
+            for intento in 1 2 3 4; do
+              xcrun simctl io "$UDID" screenshot "capturas/$archivo.png" > /dev/null 2>&1
+              [ "$(stat -f%z "capturas/$archivo.png")" -gt 100000 ] && break
+              sleep 5
+            done
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+          }
+          if [ -n "$PANTALLAS" ] && [ "$PANTALLAS" != "todas" ]; then
+            # Variantes por pantalla: «movimientos-letra-grande», «inicio-oscuro».
+            for pantalla in $PANTALLAS; do
+              case "$pantalla" in
+                *-letra-grande)
+                  xcrun simctl ui "$UDID" content_size accessibility-large
+                  capturar "${pantalla%-letra-grande}" "$pantalla"
+                  xcrun simctl ui "$UDID" content_size large ;;
+                *-oscuro)
+                  xcrun simctl ui "$UDID" appearance dark
+                  capturar "${pantalla%-oscuro}" "$pantalla"
+                  xcrun simctl ui "$UDID" appearance light ;;
+                *)
+                  capturar "$pantalla" "$pantalla" ;;
+              esac
+            done
+            exit 0
+          fi
+          for pantalla in inicio movimientos formulario configuracion ajustes cuentas categorias copia bloqueo acento; do
+            capturar "$pantalla" "$pantalla"
+          done
+          for pantalla in configuracion-cuentas entidad entidad-broker entidad-buscar movimientos-filtrado movimientos-filtrado-pasado porrevisar guia-atajo reglas importar-ticket ticket informes-compras cuenta-compartida cuenta-formulario cuenta-detalle importar-extracto revisar-importacion presupuestos presupuesto recurrentes cartera activo metas emy emy-respuesta emy-resumen emy-comparar emy-comercios emy-consejos; do
+            capturar "$pantalla" "$pantalla"
+          done
+          for pantalla in informes informes-categorias informes-evolucion informes-ritmo informes-reparto; do
+            capturar "$pantalla" "$pantalla"
+          done
+          capturar inicio inicio-morado -colorAcento morado
+          capturar acento acento-azul -colorAcento azul
+          xcrun simctl ui "$UDID" appearance dark
+          capturar inicio inicio-oscuro
+          capturar movimientos movimientos-oscuro
+          capturar informes-evolucion informes-evolucion-oscuro
+          capturar emy-respuesta emy-respuesta-oscuro
+          # Letra de accesibilidad (DESIGN.md): los importes y los nombres no se cortan.
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl ui "$UDID" content_size accessibility-large
+          capturar inicio inicio-letra-grande
+          capturar movimientos movimientos-letra-grande
+          capturar cuenta-compartida cuenta-compartida-letra-grande
+          capturar informes informes-letra-grande
+          xcrun simctl ui "$UDID" content_size large
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: capturas
+          path: capturas
+          retention-days: 14
+          if-no-files-found: ignore

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Manifiesto de privacidad de EconoMy (obligatorio para subir a App Store Connect y TestFlight).
+     La app no rastrea, no recopila datos (no tiene servidores: los datos se quedan en el iPhone
+     y en su copia de seguridad) y solo usa UserDefaults para sus propias preferencias: motivo
+     CA92.1, «leer y escribir datos de la propia app».
+     Fechas de archivos: solo las de archivos del propio contenedor de la app (cuándo se hizo
+     la última copia de antes de restaurar): motivo C617.1.
+     Lo único que sale a internet, y solo si el usuario activa «Precios automáticos» (viene
+     desactivado): la consulta del precio de cada activo a Yahoo Finance, con su ISIN (en una
+     cripto sin ISIN, su nombre) y el símbolo con el que cotiza. Sin cookies, sin cantidades y
+     sin importes. La app no recibe ni guarda nada de esas consultas salvo el precio. -->
+<plist version="1.0">
+<dict>
+	<key>NSPrivacyTracking</key>
+	<false/>
+	<key>NSPrivacyTrackingDomains</key>
+	<array/>
+	<key>NSPrivacyCollectedDataTypes</key>
+	<array/>
+	<key>NSPrivacyAccessedAPITypes</key>
+	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

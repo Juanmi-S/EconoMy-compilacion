@@ -1,0 +1,123 @@
+# Definición del proyecto de Xcode. No hay Mac: el .xcodeproj lo genera XcodeGen
+# en la nube (GitHub Actions) a partir de este archivo.
+name: EconoMy
+
+options:
+  bundleIdPrefix: io.github.juanmis
+  developmentLanguage: es
+  deploymentTarget:
+    iOS: "26.0"
+
+packages:
+  EconoMyCore:
+    path: Core
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  EconoMy:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      # Manifiesto de privacidad: sin él, App Store Connect rechaza la subida (ITMS-91053).
+      - path: Recursos/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: EconoMyCore
+    scheme: {}
+    # Claves que no caben en INFOPLIST_KEY_*: «Abrir en EconoMy» para PDF e imágenes
+    # (tickets de Mercadona por correo y de la app de Carrefour). XcodeGen genera el
+    # archivo en la nube y Xcode lo combina con el Info.plist generado.
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Ticket en PDF
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+          - CFBundleTypeName: Foto de un ticket
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.image]
+        LSSupportsOpeningDocumentsInPlace: false
+        # Versión y compilación, escritas aquí para no depender de lo que XcodeGen ponga por su
+        # cuenta: salen de los ajustes del proyecto, y los flujos comprueban que no llegan vacías.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # La app solo está en español: así lo muestran TestFlight y App Store Connect.
+        CFBundleLocalizations: [es]
+        # Solo usa el cifrado que trae iOS (CryptoKit y CommonCrypto, para la copia protegida con
+        # contraseña). Apple lo clasifica como «encryption limited to that within the Apple
+        # operating system»: no hace falta documentación de exportación y TestFlight no pregunta.
+        # Si algún día se usa un algoritmo que no venga con iOS, esto pasa a true.
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.juanmis.economy
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: EconoMy
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "EconoMy usa Face ID para que nadie más vea tus finanzas."
+        INFOPLIST_KEY_NSCameraUsageDescription: "EconoMy usa la cámara para escanear tus tickets en papel."
+      configs:
+        Debug:
+          # Las pruebas unitarias se cargan dentro de la app y usan su código y el del núcleo:
+          # en depuración no se descarta nada y se puede importar con @testable.
+          ENABLE_TESTABILITY: "YES"
+          DEAD_CODE_STRIPPING: "NO"
+
+  # Pruebas de la app con una base de datos en memoria (banco 2 del plan de saneamiento).
+  # Se cargan dentro de la app en el simulador; el núcleo ya va enlazado en ella.
+  EconoMyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Pruebas/App
+    dependencies:
+      - target: EconoMy
+      # Solo para poder importarlo: el núcleo ya va dentro de la app y no se enlaza otra vez.
+      - package: EconoMyCore
+        link: false
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.juanmis.economy.pruebas
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/EconoMy.app/EconoMy"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  # Pruebas de interfaz: manejan la app como una persona (banco 3).
+  EconoMyUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Pruebas/Interfaz
+    dependencies:
+      - target: EconoMy
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.juanmis.economy.pruebas-interfaz
+        TEST_TARGET_NAME: EconoMy
+
+# Las pruebas van en su propio esquema, para que archivar la app (esquema EconoMy) no las compile.
+schemes:
+  EconoMyPruebas:
+    build:
+      targets:
+        EconoMy: all
+        EconoMyTests: [test]
+        EconoMyUITests: [test]
+    test:
+      config: Debug
+      language: es
+      region: ES
+      targets:
+        - EconoMyTests
+        - EconoMyUITests

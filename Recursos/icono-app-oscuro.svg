@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+  <!-- Variante oscura del icono (DESIGN.md): fondo casi negro y la «e» con el destello en el
+       verde de marca del modo oscuro, que se lee mejor sobre negro. -->
+  <rect width="100" height="100" fill="#141414"/>
+  <path d="M28 54h36A18 18 0 1 0 58.7 66.7" fill="none" stroke="#1FAE8F" stroke-width="9" stroke-linecap="round"/>
+  <path d="M75 15l2.6 7.4L85 25l-7.4 2.6L75 35l-2.6-7.4L65 25l7.4-2.6z" fill="#1FAE8F"/>
+</svg>

@@ -1,0 +1,94 @@
+# Compila la app de iOS en Release en un Mac de GitHub, sin firmar, y deja EconoMy.ipa como
+# artefacto. No sirve para instalar (eso lo hace TestFlight): es el ensayo que comprueba,
+# sin cuenta de Apple, que la app compila como la que se subirá, con su icono y su versión,
+# y que no lleva nada de lo que solo existe en depuración.
+# Los minutos de macOS son escasos en un repositorio privado, así que solo se
+# lanza a mano (pestaña Actions → "Run workflow") o al subir una etiqueta v*.
+name: App iOS (ensayo de Release)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Mac: macos-26 (Apple Silicon) o macos-26-intel si no hay capacidad'
+        default: macos-26
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: ${{ inputs.mac || 'macos-26' }}
+    timeout-minutes: 30
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Versión fija: «la última estable» cambia sola y un día rompe la compilación sin avisar.
+      - name: Usar Xcode 26.6
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: '26.6'
+
+      - name: Icono de la app
+        run: bash scripts/generar-icono.sh
+
+      - name: Generar el proyecto de Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Compilar sin firmar
+        run: |
+          xcodebuild archive \
+            -quiet \
+            -project EconoMy.xcodeproj \
+            -scheme EconoMy \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/EconoMy.xcarchive \
+            ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Comprobar versión, icono y que no hay código de depuración
+        run: |
+          app=build/EconoMy.xcarchive/Products/Applications/EconoMy.app
+          leer() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist"; }
+          version="$(leer CFBundleShortVersionString || true)"
+          compilacion="$(leer CFBundleVersion || true)"
+          echo "Versión: $version ($compilacion)"
+          [ -n "$version" ] || { echo "::error::La app no lleva versión (CFBundleShortVersionString vacía)"; exit 1; }
+          [ -n "$compilacion" ] || { echo "::error::La app no lleva número de compilación (CFBundleVersion vacío)"; exit 1; }
+          echo "Idiomas: $(leer CFBundleLocalizations | tr -d '\n')"
+          icono=$(leer CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName) || { echo "::error::La app no declara ningún icono"; exit 1; }
+          echo "Icono: $icono"
+          [ -f "$app/Assets.car" ] || { echo "::error::La app no lleva el catálogo con el icono"; exit 1; }
+          # Capturas, datos de ejemplo y el autenticador falso solo existen en depuración.
+          for nombre in VistaCapturas DatosDemo AutenticadorDePrueba AjustesDePrueba; do
+            if grep -q "$nombre" "$app/EconoMy"; then
+              echo "::error::La compilación de Release contiene $nombre, que es solo de depuración"
+              exit 1
+            fi
+          done
+          echo "Sin código de depuración."
+
+      - name: Empaquetar EconoMy.ipa
+        run: |
+          mkdir -p build/Payload
+          cp -R build/EconoMy.xcarchive/Products/Applications/EconoMy.app build/Payload/
+          cd build && zip -qry EconoMy.ipa Payload
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: EconoMy-ipa
+          path: build/EconoMy.ipa
+          retention-days: 14

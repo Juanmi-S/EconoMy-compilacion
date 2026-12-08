@@ -1,0 +1,118 @@
+# Pruebas de la app en el simulador de iOS: las unitarias, con una base de datos en memoria
+# (target EconoMyTests), y las de interfaz, que manejan la app como una persona (target
+# EconoMyUITests). Todas usan datos inventados. El resultado queda como artefacto "pruebas".
+# Como los minutos de macOS son escasos, solo se lanza a mano:
+#   scripts/compilar-en-publico.sh pruebas
+name: Pruebas de la app
+
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Mac: macos-26 (Apple Silicon) o macos-26-intel si no hay capacidad'
+        default: macos-26
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ${{ inputs.mac || 'macos-26' }}
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Usar Xcode 26.6
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: '26.6'
+
+      - name: Generar el proyecto de Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      # Se arranca antes de compilar para que el arranque y la compilación avancen a la vez.
+      - name: Arrancar un simulador de iPhone
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          dispositivos = json.load(sys.stdin)["devices"]
+          iphones = [d for runtime, lista in dispositivos.items() if "iOS" in runtime for d in lista if d["name"].startswith("iPhone")]
+          preferidos = [d for d in iphones if "Pro Max" in d["name"]] or iphones
+          print(preferidos[-1]["udid"])
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID"
+
+      - name: Compilar la app y sus pruebas
+        run: |
+          xcodebuild build-for-testing \
+            -quiet \
+            -project EconoMy.xcodeproj \
+            -scheme EconoMyPruebas \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Ejecutar las pruebas
+        run: |
+          xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b > /dev/null
+          mkdir -p resultado
+          set +e
+          xcodebuild test-without-building \
+            -project EconoMy.xcodeproj \
+            -scheme EconoMyPruebas \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build \
+            -resultBundlePath resultado/Pruebas.xcresult \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO > resultado/xcodebuild.log 2>&1
+          estado=$?
+          set -e
+          # Solo lo que dice qué pruebas han pasado y cuáles no; el registro entero va en el artefacto.
+          grep -E "Test Case .*(passed|failed)|Test \".*\" (passed|failed)|Suite \".*\" (passed|failed)|recorded an issue|error:|Executed [0-9]+ test|Test run with|\*\* TEST" resultado/xcodebuild.log || true
+          exit $estado
+
+      - name: Resumen de las pruebas
+        if: always()
+        run: |
+          [ -d resultado/Pruebas.xcresult ] || exit 0
+          xcrun xcresulttool get test-results summary --path resultado/Pruebas.xcresult > resultado/resumen.txt 2>/dev/null || true
+          python3 - <<'PY'
+          import json
+          try:
+              resumen = json.load(open("resultado/resumen.txt"))
+          except Exception as error:
+              print("Sin resumen:", error)
+              raise SystemExit(0)
+          print("Resultado:", resumen.get("result"))
+          for clave in ("totalTestCount", "passedTests", "failedTests", "skippedTests"):
+              print(f"  {clave}: {resumen.get(clave)}")
+          for fallo in resumen.get("testFailures", []):
+              print("  FALLA:", fallo.get("testName"), "—", fallo.get("failureText"))
+          PY
+
+      # Con las capturas que hace Xcode al fallar una prueba de interfaz.
+      - name: Guardar el detalle si algo falla
+        if: failure()
+        run: |
+          [ -d resultado/Pruebas.xcresult ] && (cd resultado && zip -qry Pruebas.xcresult.zip Pruebas.xcresult) || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pruebas
+          path: |
+            resultado/xcodebuild.log
+            resultado/resumen.txt
+            resultado/Pruebas.xcresult.zip
+          retention-days: 14
+          if-no-files-found: ignore
